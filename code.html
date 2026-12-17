@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NSM Code Generator (STE25.2 / STE25.3)</title>
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#333;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0;padding:1rem;box-sizing:border-box;background-color:#1a202c;background-image:url('hinterg.jpg');background-size:cover;background-position:center;background-repeat:no-repeat;background-attachment:fixed}
+.card{background:rgba(255,255,255,.9);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);padding:2rem;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.5);width:100%;max-width:380px}
+.top-bar{display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem}
+.back-btn{background-color:#718096;color:#fff;border:none;padding:.45rem .9rem;font-size:.9rem;font-weight:600;border-radius:6px;cursor:pointer}
+.back-btn:hover{background-color:#4a5568}
+.csv-status{font-size:.75rem;color:#4a5568}
+h2{margin:0 0 .4rem;text-align:center;color:#1a202c}
+h5{margin:0 0 1.4rem;text-align:center;color:#4a5568;font-weight:500;font-size:.85rem}
+.form-group{margin-bottom:1.2rem}
+.date-row{display:flex;gap:10px}
+.date-row>div{flex:1}
+label{display:block;font-weight:600;margin-bottom:.4rem;font-size:.9rem}
+input,select{width:100%;padding:.65rem;font-size:1rem;border:1px solid #cbd5e0;border-radius:6px;box-sizing:border-box;background-color:#fff}
+input:focus,select:focus{outline:none;border-color:#3182ce}
+.device-badge{margin-top:.45rem;padding:.45rem .65rem;background-color:#ebf8ff;border-left:3px solid #3182ce;border-radius:4px;font-size:.82rem;color:#2c5282;display:none;line-height:1.4;white-space:pre-line}
+.auto-hint{font-size:.78rem;color:#2b6cb0;margin-top:.3rem;min-height:1rem}
+button.primary-btn{width:100%;padding:.75rem;font-size:1rem;font-weight:bold;color:#fff;background-color:#3182ce;border:none;border-radius:6px;cursor:pointer}
+button.primary-btn:hover{background-color:#2b6cb0}
+.result-box{margin-top:1.5rem;padding:1rem;background-color:rgba(237,242,247,.95);border:1px solid #cbd5e0;border-radius:6px;text-align:center}
+.result-label{font-size:.85rem;color:#4a5568;margin-bottom:.3rem}
+.result-code{font-family:monospace;font-size:1.8rem;font-weight:bold;letter-spacing:2px;color:#2d3748}
+.error{color:#e53e3e;font-size:.85rem;margin-top:.5rem;text-align:center}
+</style>
+</head>
+<body>
+<div class="card">
+<div class="top-bar">
+<button type="button" class="back-btn" id="backBtn">← Zurück</button>
+<span class="csv-status" id="csvStatus"></span>
+</div>
+<h2>NSM Code-Rechner</h2>
+<h5>Eingabe über ST25 Tastatur Menü Punkt 172 u. 173</h5>
+<form id="codeForm">
+<div class="form-group">
+<label for="zlNr">Zulassungsnummer (9-stellig)</label>
+<input type="text" id="zlNr" maxlength="9" pattern="\d{9}" placeholder="z. B. 224500403" required>
+<div id="deviceInfo" class="device-badge"></div>
+</div>
+<div class="form-group">
+<label for="systemType">Technische Richtlinie PTB (automatisch)</label>
+<select id="systemType">
+<option value="ste25_2">STE25.2 (4 Jahre Laufzeit, Basis 1997)</option>
+<option value="ste25_3">STE25.3 (2 Jahre Laufzeit, Basis 2004)</option>
+</select>
+<div id="autoHint" class="auto-hint"></div>
+</div>
+<div class="form-group">
+<label>Zulassungsbeginn</label>
+<div class="date-row">
+<div>
+<select id="startMonth" required>
+<option value="01">01 - Januar</option><option value="02">02 - Februar</option><option value="03">03 - März</option>
+<option value="04">04 - April</option><option value="05" selected>05 - Mai</option><option value="06">06 - Juni</option>
+<option value="07">07 - Juli</option><option value="08">08 - August</option><option value="09">09 - September</option>
+<option value="10">10 - Oktober</option><option value="11">11 - November</option><option value="12">12 - Dezember</option>
+</select>
+</div>
+<div><input type="number" id="startYear" min="1" max="9995" placeholder="Jahr (z. B. 2011)" required></div>
+</div>
+</div>
+<button type="submit" class="primary-btn">Code berechnen</button>
+<div id="errorMsg" class="error"></div>
+</form>
+<div class="result-box">
+<div class="result-label">Berechneter Code:</div>
+<div class="result-code" id="output">&#45;&#45;&#45;&#45;&#45;&#45;&#45;&#45;</div>
+</div>
+</div>
+<script src="ptb_daten.js"></script>
+<script>
+const bauartDb = {};
+const daysInMonth = new Array(31,28,31,30,31,30,31,31,30,31,30,31);
+const leapYears = new Array(92,96,0,4,8,12,16,20,24,28);
+const zlNrInput = document.getElementById('zlNr');
+const deviceInfo = document.getElementById('deviceInfo');
+const systemSelect = document.getElementById('systemType');
+const autoHint = document.getElementById('autoHint');
+const csvStatus = document.getElementById('csvStatus');
+const placeholderDashes = '-'.repeat(8);
+let manuallyOverridden = false;
+
+function parseCsvLine(line) {
+    const res = [];
+    let cur = '', q = false;
+    for (let i = 0; i < line.length; i++) {
+        const c = line.charAt(i);
+        if (c === '"') q = !q;
+        else if (c === ',' && !q) { res.push(cur.trim()); cur = ''; }
+        else cur += c;
+    }
+    res.push(cur.trim());
+    return res;
+}
+
+function loadPtbCsvText(txt) {
+    const lines = txt.split(/\r?\n/);
+    let count = 0;
+    for (let i = 1; i < lines.length; i++) {
+        const l = lines.at(i);
+        if (!l || !l.trim()) continue;
+        const c = parseCsvLine(l);
+        const b = c.at(0), bn = c.at(1) || '', sn = c.at(2) || '', dt = c.at(3) || '', mk = c.at(4) || '', cpu = c.at(7) || '';
+        if (!b) continue;
+        let name = sn ? sn + ' (' + bn + ')' : (bn || 'Bauart ' + b);
+        let sys = parseInt(b, 10) >= 2040 ? 'ste25_3' : 'ste25_2';
+        if (cpu.toUpperCase().includes('ST25.3')) sys = 'ste25_3';
+        if (cpu.toUpperCase().includes('ST25.2')) sys = 'ste25_2';
+        bauartDb[b] = { name: name, date: dt, maker: mk, sys: sys, isNsm: /NSM|LÖWEN|LOEWEN/i.test(mk) };
+        count++;
+    }
+    csvStatus.textContent = count + ' Geräte geladen';
+    if (zlNrInput.value.trim().length >= 4) zlNrInput.dispatchEvent(new Event('input'));
+}
+
+// 1. Prüft zuerst, ob ptb_daten.js im Ordner liegt (funktioniert lokal & online)
+if (typeof window.PTB_CSV_RAW === 'string') {
+    loadPtbCsvText(window.PTB_CSV_RAW);
+} else {
+    // 2. Fallback: Lädt ptb.csv direkt vom Webserver
+    fetch('ptb.csv').then(r => { if (!r.ok) throw 0; return r.text(); }).then(loadPtbCsvText).catch(() => {
+        csvStatus.textContent = '';
+    });
+}
+
+document.getElementById('backBtn').onclick = () => window.history.length > 1 ? window.history.back() : (window.location.href = 'index.html');
+systemSelect.onchange = () => { manuallyOverridden = true; autoHint.textContent = 'Manuell ausgewählt'; };
+
+zlNrInput.oninput = function() {
+    const val = this.value.trim();
+    if (!val) { manuallyOverridden = false; autoHint.textContent = ''; deviceInfo.style.display = 'none'; return; }
+    if (val.length >= 4 && /^\d{4}/.test(val)) {
+        const bStr = val.slice(0, 4), bNum = parseInt(bStr, 10), dev = bauartDb[bStr];
+        if (dev) {
+            let info = 'Gerät: ' + dev.name + (dev.date ? '\nPTB-Datum: ' + dev.date : '');
+            if (!dev.isNsm && dev.maker) info += '\nHinweis: Kein NSM-Gerät (' + dev.maker.split(',').at(0) + ')';
+            deviceInfo.style.display = 'block';
+            deviceInfo.textContent = info;
+        } else if (Object.keys(bauartDb).length > 0) {
+            deviceInfo.style.display = 'block';
+            deviceInfo.textContent = 'Bauart ' + bStr + ' nicht in Datenbank';
+        } else { deviceInfo.style.display = 'none'; }
+        if (!manuallyOverridden) {
+            const targetSys = dev ? dev.sys : (bNum >= 2040 ? 'ste25_3' : 'ste25_2');
+            systemSelect.value = targetSys;
+            autoHint.textContent = 'Bauart ' + bStr + ' -> automatisch ' + (targetSys === 'ste25_3' ? 'STE25.3' : 'STE25.2') + ' gewählt';
+        }
+    } else { autoHint.textContent = ''; deviceInfo.style.display = 'none'; }
+};
+
+function generateNsmCode(reg, year, month, sys) {
+    if (!/^\d{9}$/.test(reg)) throw new Error('Die Zulassungsnummer muss genau 9 Ziffern enthalten.');
+    if (isNaN(year) || year < 1 || year > 9995 || isNaN(month) || month < 1 || month > 12) throw new Error('Bitte ein gültiges Jahr und einen Monat eingeben.');
+    const dur = sys === 'ste25_3' ? 2 : 4, base = sys === 'ste25_3' ? 2004 : 1997;
+    const expM = month === 1 ? 12 : month - 1;
+    const expY = year + (month === 1 ? dur - 1 : dur);
+    const expD = expM === 2 && leapYears.includes(expY % 100) ? 29 : daysInMonth.at(expM - 1);
+    const num = Number(reg);
+    const mult = 4 * Math.floor(num / 100000) + 1;
+    const inc = 2 * Math.floor((num % 10000000) / 10000) + 1;
+    const seed = (365 * (expY - base) + 30 * (expM - 1) + expD) & 0xffff;
+    let code = (num % 10000) * 10000 + seed;
+    for (let r = 0; r < 50; r++) code = (Math.imul(code, mult) + inc) & 0x07ffffff;
+    return (code % 100000000).toString().padStart(8, '0');
+}
+
+document.getElementById('codeForm').onsubmit = function(e) {
+    e.preventDefault();
+    const out = document.getElementById('output'), err = document.getElementById('errorMsg');
+    err.textContent = '';
+    try {
+        out.textContent = generateNsmCode(zlNrInput.value.trim(), parseInt(document.getElementById('startYear').value, 10), parseInt(document.getElementById('startMonth').value, 10), systemSelect.value);
+    } catch (ex) {
+        out.textContent = placeholderDashes;
+        err.textContent = ex.message;
+    }
+};
+</script>
+</body>
+</html>
+
